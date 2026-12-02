@@ -1,66 +1,92 @@
 #!/usr/bin/env python3
-"""Late Again: Funniest One-Line Excuse -- one-line entry for make.fun.
+"""Late again: funniest one-line excuse, as a make.fun entry.
 
-The bounty asks for a single short line: the funniest excuse for being
-late again. This program holds that line and writes it, on its own, into
-entry.txt under the directory the grader provides through
-MAKEFUN_OUTPUT_DIR (/output when the variable is absent).
-
-Pure Python standard library. Nothing is imported beyond os and sys.
+The excuse lives in LATE_EXCUSE below. By default this script saves
+that single line into entry.txt inside the folder named by the
+MAKEFUN_OUTPUT_DIR environment variable (/output if it is not set),
+with no trailing newline. Pass --check to validate the line and stop
+before writing anything. Pure standard library.
 """
 
 import os
 import sys
 
-LINE = "The elevator held me hostage between floors until I promised never to press all the buttons again."
-
-MAX_LEN = 140
-
-
-def reject(why):
-    print("entry rejected: " + why, file=sys.stderr)
-    return 1
+LATE_EXCUSE = "The elevator held me hostage between floors until I promised never to press all the buttons again."
+CHAR_LIMIT = 140
+FALLBACK_OUTPUT = "/output"
+OUTPUT_NAME = "entry.txt"
 
 
-def good(line):
-    if not line:
-        return "the line is empty"
-    if line != line.strip():
-        return "stray space at an end of the line"
-    if "\n" in line or "\r" in line:
-        return "the line spans more than one line"
-    if len(line) > MAX_LEN:
-        return "the line is %d characters, over the %d limit" % (len(line), MAX_LEN)
-    if not line.endswith("."):
-        return "the line does not end with a full stop"
-    return ""
+class ExcuseEntry:
+    """Holds the excuse line and knows how to validate and publish it."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def faults(self):
+        """List every bounty rule the line currently breaks (none is good)."""
+        found = []
+        if not self.text:
+            found.append("the excuse is empty")
+        if self.text.strip() != self.text:
+            found.append("the excuse starts or ends with whitespace")
+        for bad in ("\n", "\r", "\t"):
+            if bad in self.text:
+                found.append("the excuse contains a control character %r"
+                             % bad)
+        if "  " in self.text:
+            found.append("the excuse contains a double space")
+        if len(self.text) > CHAR_LIMIT:
+            found.append("the excuse is %d characters, limit is %d"
+                         % (len(self.text), CHAR_LIMIT))
+        if self.text and not self.text.endswith("."):
+            found.append("the excuse must finish with a full stop")
+        return found
+
+    def is_valid(self):
+        return not self.faults()
+
+    def publish(self, folder):
+        """Write the excuse bare to entry.txt, then read it back to check."""
+        os.makedirs(folder, exist_ok=True)
+        destination = os.path.join(folder, OUTPUT_NAME)
+        with open(destination, "w", encoding="utf-8", newline="") as f:
+            f.write(self.text)
+        with open(destination, encoding="utf-8") as f:
+            written = f.read()
+        return written == self.text, destination
 
 
-def main(argv):
-    if argv == ["--check"]:
-        problem = good(LINE)
-        if problem:
-            return reject(problem)
-        print("line OK: %d characters, one line, ends with a period" % len(LINE))
+def output_folder():
+    env_value = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if env_value:
+        return env_value
+    return FALLBACK_OUTPUT
+
+
+def run(argv):
+    entry = ExcuseEntry(LATE_EXCUSE)
+    if "--check" in argv:
+        faults = entry.faults()
+        if faults:
+            for fault in faults:
+                print("bad line: " + fault, file=sys.stderr)
+            return 1
+        print("line OK: %d characters, one line, ends with a period"
+              % len(LATE_EXCUSE))
         return 0
-    if argv:
-        return reject("unknown arguments: " + " ".join(argv))
-    problem = good(LINE)
-    if problem:
-        return reject(problem)
-    folder = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "entry.txt")
-    data = LINE.encode("utf-8")
-    with open(path, "wb") as handle:
-        handle.write(data)
-    with open(path, "rb") as handle:
-        back = handle.read()
-    if back != data:
-        return reject("what came back from disk is not what was written")
-    print("%d bytes written to %s" % (len(data), path))
+    faults = entry.faults()
+    if faults:
+        for fault in faults:
+            print("refusing to write: " + fault, file=sys.stderr)
+        return 1
+    ok, destination = entry.publish(output_folder())
+    if not ok:
+        print("entry.txt failed to round-trip", file=sys.stderr)
+        return 1
+    print("wrote %s (%d characters)" % (destination, len(LATE_EXCUSE)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run(sys.argv[1:]))
